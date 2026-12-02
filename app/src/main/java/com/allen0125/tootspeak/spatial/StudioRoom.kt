@@ -97,10 +97,17 @@ private fun LessonCard(s: Studio) {
         if (s.busy) { Text("正在整理课程…"); return@Column }
         if (s.setup) {
             Text("连接啾啾", style = PicoTheme.typography.headlineMedium)
-            Text("在线练习时，麦克风语音、课文和上轮点评会发给 OpenAI。背诵使用 Realtime，转述使用 GPT-Live 并将转写交给内容核对模型。费用计入你自己的 API 项目。")
-            var input by remember { mutableStateOf(s.secret) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VoiceProvider.entries.forEach { option ->
+                    Action(option.label, option != s.provider) { s.chooseProvider(option) }
+                }
+            }
+            val seed = s.provider == VoiceProvider.SEED
+            Text(if (seed) "豆包以语音进行背诵和转述。课文、上轮点评和麦克风音频会发给火山引擎，费用计入你的账号。"
+                else "在线练习时，麦克风语音、课文和上轮点评会发给 OpenAI。背诵使用 Realtime，转述使用 GPT-Live 并将转写交给内容核对模型。费用计入你自己的 API 项目。")
+            var input by remember(s.provider) { mutableStateOf(s.secret) }
             TextField(value = input, onValueChange = { input = it }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), placeholder = { Text(if (s.drill == Drill.RETELL) "支持 Live 和 Responses 的个人 API 密钥" else "Realtime API 凭据") })
+                visualTransformation = PasswordVisualTransformation(), placeholder = { Text(if (seed) "火山引擎豆包语音 API Key" else if (s.drill == Drill.RETELL) "支持 Live 和 Responses 的个人 API 密钥" else "Realtime API 凭据") })
             Action("连接并开始", input.isNotBlank()) {
                 s.secret = input.trim(); s.setup = false; s.startCoach()
             }
@@ -160,6 +167,7 @@ private fun LessonCard(s: Studio) {
 @Composable
 private fun PracticeCard(s: Studio) {
     Text("${s.drill.label} · 第 ${s.roundNumber} 轮", style = PicoTheme.typography.titleLarge)
+    Text("语音服务 · ${s.provider.label}")
     Text(s.round.visibleCue(s.lesson?.retellingAnchors.orEmpty()))
     if (s.drill == Drill.RETELL && s.learnerCaption.isNotBlank()) Text("你 · " + s.learnerCaption)
     if (s.caption.isNotBlank()) Text(s.caption)
@@ -170,7 +178,7 @@ private fun PracticeCard(s: Studio) {
     }
     if (s.active) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("我说完了", s.voice == VoiceState.LISTENING || (s.drill == Drill.RETELL && s.voice == VoiceState.SPEAKING)) { s.finish() }
+            if (s.provider == VoiceProvider.OPENAI) Action("我说完了", s.voice == VoiceState.LISTENING || (s.drill == Drill.RETELL && s.voice == VoiceState.SPEAKING)) { s.finish() }
             Action("结束会话") { s.stop() }
         }
     } else if (s.voice == VoiceState.REVIEWED) {
@@ -185,6 +193,6 @@ private fun PracticeCard(s: Studio) {
                 Action("下一轮") { s.next() }
             }
         }
-        if (s.secret.isNotEmpty()) Action("更换语音凭据", !s.recording) { s.setup = true }
     }
+    if (!s.active) Action("切换语音服务或凭据", !s.recording) { s.stop(); s.setup = true }
 }

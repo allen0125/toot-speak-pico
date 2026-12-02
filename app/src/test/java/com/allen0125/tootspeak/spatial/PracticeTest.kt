@@ -178,6 +178,55 @@ class PracticeTest {
         assertTrue(runCatching { LiveProtocol.decision(envelope("completed", "refusal")) }.isFailure)
     }
 
+    @Test fun seedStartsAnAudioOnlySessionForEitherDrill() {
+        for (drill in Drill.entries) {
+            val request = round(drill, 2)
+            val event = obj(SeedProtocol.session(request))
+            assertEquals("session.create", event["type"]?.jsonPrimitive?.content)
+            val session = event.getValue("session").jsonObject
+            assertEquals(setOf("model", "instructions", "audio"), session.keys)
+            assertEquals("1.3.0.0", session["model"]?.jsonPrimitive?.content)
+            val audio = session.getValue("audio").jsonObject
+            fun format(direction: String) = audio.getValue(direction).jsonObject.getValue("format").jsonObject
+            assertEquals(obj("""{"type":"pcm","rate":16000}"""), format("input"))
+            assertEquals(obj("""{"type":"pcm_s16le","rate":24000}"""), format("output"))
+            val instructions = session.getValue("instructions").jsonPrimitive.content
+            assertTrue(instructions.contains(request.passage))
+            assertTrue(instructions.contains("at most ${request.hintLimit}"))
+        }
+        assertEquals(obj("""{"type":"input_audio_buffer.append","audio":"AQACAA=="}"""),
+            obj(SeedProtocol.microphoneFrame("AQACAA==")))
+    }
+
+    @Test fun seedDiscardsCanceledPartialAndInaudibleReviews() {
+        val reply = SeedReply()
+        reply.start()
+        reply.append("本轮点评：")
+        reply.audio()
+        reply.cancel()
+        reply.append("迟到的片段")
+        assertNull(reply.done())
+        reply.start()
+        reply.append("本轮点评：内容准确。")
+        assertNull(reply.done())
+        reply.start()
+        reply.append("接下来发生了什么？")
+        reply.audio()
+        assertNull(reply.done())
+        reply.start()
+        reply.audio()
+        reply.append("本轮")
+        reply.append("点评：顺序准确。")
+        assertEquals("本轮点评：顺序准确。", reply.done())
+        assertNull(reply.done())
+    }
+
+    @Test fun existingInstallationsDefaultToOpenAIAndSeedChoiceSurvivesReload() {
+        assertEquals(VoiceProvider.OPENAI, VoiceProvider.stored(null))
+        assertEquals(VoiceProvider.OPENAI, VoiceProvider.stored("unknown"))
+        assertEquals(VoiceProvider.SEED, VoiceProvider.stored(VoiceProvider.SEED.name))
+    }
+
     @Test fun originalCourseTraversesAllFiveStages() {
         val sample = listOf(File("src/main/assets/TootSpeak-Sample.tootpack"),
             File("app/src/main/assets/TootSpeak-Sample.tootpack")).first { it.exists() }

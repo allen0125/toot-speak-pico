@@ -8,6 +8,14 @@ import com.allen0125.tootspeak.model.LearningStage
 import java.io.File
 import kotlinx.coroutines.*
 
+internal enum class VoiceProvider(val label: String) {
+    OPENAI("OpenAI"), SEED("豆包 Seed-Realtime 1.0");
+
+    companion object {
+        fun stored(name: String?) = entries.firstOrNull { it.name == name } ?: OPENAI
+    }
+}
+
 internal class Studio(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val library = CourseLibrary(app)
@@ -22,7 +30,18 @@ internal class Studio(private val app: Application) {
     var voice by mutableStateOf<VoiceState?>(null)
     var caption by mutableStateOf("")
     var learnerCaption by mutableStateOf("")
-    var secret by mutableStateOf("")
+    var provider by mutableStateOf(VoiceProvider.stored(prefs.getString("voice.provider", null)))
+        private set
+    private val credentials = mutableStateMapOf<VoiceProvider, String>()
+    var secret: String
+        get() = credentials[provider].orEmpty()
+        set(value) { if (value.isEmpty()) credentials.remove(provider) else credentials[provider] = value }
+    fun chooseProvider(value: VoiceProvider) {
+        if (value == provider) return
+        stop()
+        provider = value
+        prefs.edit().putString("voice.provider", value.name).apply()
+    }
     var setup by mutableStateOf(false)
     var prior by mutableStateOf("")
     var roundNumber by mutableIntStateOf(1)
@@ -104,7 +123,13 @@ internal class Studio(private val app: Application) {
     fun startCoach() {
         if (active || selected == null) return
         if (secret.isBlank()) { setup = true; return }
-        withMic?.invoke {
+        val selectedProvider = provider
+        val credential = secret
+        val currentCourse = selected
+        val currentStage = stage
+        withMic?.invoke start@{
+            if (provider != selectedProvider || secret != credential || selected != currentCourse ||
+                stage != currentStage || setup || active) return@start
             stop()
             roundNumber = prefs.getInt("round.$progressKey", roundNumber)
             val request = round
@@ -115,10 +140,13 @@ internal class Studio(private val app: Application) {
                 prefs.edit().putString("feedback.$progressKey", feedback)
                     .putInt("round.$progressKey", roundNumber + 1).apply()
             }
-            coach = when (request.drill) {
-                Drill.RECITE -> RealtimeCoach(request, show, complete)
-                Drill.RETELL -> LiveCoach(request, show, { learnerCaption = it }, complete)
-            }.also { it.connect(secret) }
+            coach = when (selectedProvider) {
+                VoiceProvider.SEED -> SeedCoach(request, show, complete)
+                VoiceProvider.OPENAI -> when (request.drill) {
+                    Drill.RECITE -> RealtimeCoach(request, show, complete)
+                    Drill.RETELL -> LiveCoach(request, show, { learnerCaption = it }, complete)
+                }
+            }.also { it.connect(credential) }
         }
     }
     fun tapRobot() {

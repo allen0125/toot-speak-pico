@@ -6,8 +6,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 24 kHz, mono, signed little-endian PCM for both Realtime streams. */
-internal class VoiceAudio {
+/** Mono PCM16 capture and 24 kHz PCM16 playback. */
+internal class VoiceAudio(private val inputRate: Int = 24000) {
     private val running = AtomicBoolean(false)
     private val speaker = Executors.newSingleThreadExecutor()
     private var output: AudioTrack? = null
@@ -20,10 +20,10 @@ internal class VoiceAudio {
     fun start(send: (ByteArray) -> Unit, fail: () -> Unit, echoCancellation: Boolean = false) {
         val rate = 24000
         val format = AudioFormat.ENCODING_PCM_16BIT
-        val inputSize = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, format)
+        val inputSize = AudioRecord.getMinBufferSize(inputRate, AudioFormat.CHANNEL_IN_MONO, format)
         val outputSize = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, format)
-        require(inputSize > 0 && outputSize > 0) { "设备不支持 24 kHz 语音" }
-        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate,
+        require(inputSize > 0 && outputSize > 0) { "设备不支持所需语音采样率" }
+        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inputRate,
             AudioFormat.CHANNEL_IN_MONO, format, maxOf(inputSize, 4800))
         input = mic
         val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
@@ -42,7 +42,7 @@ internal class VoiceAudio {
         track.play()
         running.set(true)
         capture = Thread({
-            val buffer = ByteArray(960)
+            val buffer = ByteArray(inputRate / 50 * 2)
             try {
                 while (running.get()) {
                     val size = mic.read(buffer, 0, buffer.size)
@@ -53,33 +53,51 @@ internal class VoiceAudio {
         }, "toot-microphone").also { it.start() }
     }
 
-    private var frames = 0L
+    @Volatile private var frames = 0L
+    @Volatile private var generation = 0
+    private val outputLock = Any()
+
+    fun interruptPlayback() {
+        synchronized(outputLock) {
+            generation++
+            output?.apply { pause(); flush(); play() }
+            frames = 0
+        }
+    }
+
     fun play(bytes: ByteArray, fail: () -> Unit) {
+        val turn = generation
         speaker.execute {
             val track = output ?: return@execute
             try {
                 var offset = 0
                 while (running.get() && offset < bytes.size) {
-                    val n = track.write(bytes, offset, bytes.size - offset)
-                    check(n > 0) { "Audio output stopped" }
+                    val n = synchronized(outputLock) {
+                        if (turn != generation) return@execute
+                        track.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_NON_BLOCKING).also {
+                            check(it >= 0) { "Audio output stopped" }
+                            frames += it / 2
+                        }
+                    }
                     offset += n
-                    frames += n / 2
+                    if (n == 0) Thread.sleep(4)
                 }
             } catch (_: Exception) { if (running.get()) fail() }
         }
     }
     fun drained(fail: () -> Unit, action: () -> Unit) {
+        val turn = generation
         speaker.execute {
             val track = output ?: return@execute
             val deadline = android.os.SystemClock.elapsedRealtime() + 5000
-            while (running.get() && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames) {
+            while (running.get() && turn == generation && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames) {
                 if (android.os.SystemClock.elapsedRealtime() >= deadline) {
                     fail()
                     return@execute
                 }
                 Thread.sleep(15)
             }
-            if (running.get()) action()
+            if (running.get() && turn == generation) action()
         }
     }
     fun close() {
