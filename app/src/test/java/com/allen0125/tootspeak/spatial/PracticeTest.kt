@@ -71,6 +71,113 @@ class PracticeTest {
         assertTrue(review.getValue("instructions").jsonPrimitive.content.contains(round.passage))
     }
 
+    private fun obj(text: String) = Json.parseToJsonElement(text).jsonObject
+
+    @Test fun liveSessionAndMicrophoneUsePrimarySocketFormats() {
+        val start = obj(LiveProtocol.start(round(Drill.RETELL)))
+        assertEquals("session.start", start["type"]?.jsonPrimitive?.content)
+        val session = start.getValue("session").jsonObject
+        assertEquals("gpt-live-1.1", session["model"]?.jsonPrimitive?.content)
+        val format = session.getValue("audio").jsonObject.getValue("format").jsonObject
+        assertEquals("audio/pcm", format["type"]?.jsonPrimitive?.content)
+        assertEquals(24000, format["rate"]?.jsonPrimitive?.int)
+        assertEquals("client", session["delegation"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+        assertEquals(obj("""{"type":"session.input_audio.append","audio":"AQACAA=="}"""),
+            obj(LiveProtocol.microphoneFrame("AQACAA==")))
+    }
+
+    @Test fun selfCorrectionDuringCoachSpeechInvalidatesPendingAdvice() {
+        val live = LivePractice(round(Drill.RETELL))
+        live.hear("She wore a red")
+        val revision = live.revision
+        live.audio(null)
+        live.caption(400, 600, "Which colour?")
+        live.hear(" — actually, yellow coat.")
+        for (action in listOf("HINT", "DONE")) {
+            val reply = obj(live.resolve("del1", revision, action, "wrong colour"))
+            assertEquals("del1", reply["delegation_id"]?.jsonPrimitive?.content)
+            assertFalse(reply.getValue("content").jsonPrimitive.content.contains("wrong colour"))
+        }
+        assertFalse(live.reviewing)
+        assertEquals(3, live.remaining)
+        val request = obj(LiveProtocol.assess(live.round, live.learner.toString(), live.coach.toString()))
+        val input = obj(request.getValue("input").jsonPrimitive.content)
+        assertEquals("She wore a red — actually, yellow coat.", input["learner"]?.jsonPrimitive?.content)
+        assertEquals("Which colour?", input["coach"]?.jsonPrimitive?.content)
+        assertEquals(live.round.passage, input["reference"]?.jsonPrimitive?.content)
+        assertEquals(false, request["store"]?.jsonPrimitive?.boolean)
+    }
+
+    @Test fun liveAppliesEachRoundsHintBudget() {
+        for ((index, limit) in listOf(3, 2, 1, 0).withIndex()) {
+            val live = LivePractice(round(Drill.RETELL, index + 1))
+            live.hear("It rained.")
+            repeat(limit + 2) { attempt ->
+                val grant = obj(live.resolve("del$attempt", live.revision, "HINT", "wrong date"))
+                assertEquals(attempt < limit, grant.getValue("content").jsonPrimitive.content.contains("wrong date"))
+            }
+            assertEquals(0, live.remaining)
+            val done = obj(live.resolve("end", live.revision, "DONE", "accurate sequence"))
+            assertEquals(LiveProtocol.reviewCommand, done["event_id"]?.jsonPrimitive?.content)
+            assertEquals("end", done["delegation_id"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test fun delayedAcknowledgmentExcludesHintsAndRequiresFullReviewAudio() {
+        val live = LivePractice(round(Drill.RETELL))
+        assertNull(live.beginReview())
+        live.hear("We waited, and it rained.")
+        val instruction = obj(live.beginReview()!!)
+        assertEquals(JsonNull, instruction["delegation_id"])
+        assertNull(live.beginReview())
+        live.caption(900, 960, "An earlier hint.")
+        live.caption(1100, 1200, "Clear sequence.")
+        live.caption(1300, 1650, " Try that phrase again.")
+        live.audio(1200)
+        live.acknowledged(1000)
+        live.acknowledged(2000)
+        live.markSpokenReviewComplete(1700)
+        assertFalse(live.readyToClose)
+        live.audio(1650)
+        assertTrue(live.readyToClose)
+        assertEquals("Clear sequence. Try that phrase again.", live.feedback)
+    }
+
+    @Test fun primarySocketNeedsPostAcknowledgmentAudioAndCompletion() {
+        val live = LivePractice(round(Drill.RETELL))
+        live.hear("We waited.")
+        live.beginReview()
+        live.audio(null)
+        live.acknowledged(2000)
+        live.caption(2100, 2200, "Accurate.")
+        live.markSpokenReviewComplete(1980)
+        live.audio(null)
+        assertFalse(live.readyToClose)
+        live.markSpokenReviewComplete(2300)
+        assertTrue(live.readyToClose)
+    }
+
+    @Test fun structuredFactCheckParsesMessagesAndRejectsIncompleteOrRefusedResponses() {
+        fun envelope(status: String, kind: String) = buildJsonObject {
+            put("status", status)
+            putJsonArray("output") {
+                addJsonObject { put("type", "reasoning") }
+                addJsonObject {
+                    put("type", "message")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", kind)
+                            put("text", """{"action":"HINT","note":"Check the order."}""")
+                        }
+                    }
+                }
+            }
+        }.toString()
+        assertEquals("HINT" to "Check the order.", LiveProtocol.decision(envelope("completed", "output_text")))
+        assertTrue(runCatching { LiveProtocol.decision(envelope("incomplete", "output_text")) }.isFailure)
+        assertTrue(runCatching { LiveProtocol.decision(envelope("completed", "refusal")) }.isFailure)
+    }
+
     @Test fun originalCourseTraversesAllFiveStages() {
         val sample = listOf(File("src/main/assets/TootSpeak-Sample.tootpack"),
             File("app/src/main/assets/TootSpeak-Sample.tootpack")).first { it.exists() }

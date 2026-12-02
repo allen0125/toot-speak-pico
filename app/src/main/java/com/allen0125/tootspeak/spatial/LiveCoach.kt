@@ -60,8 +60,7 @@ internal class LiveCoach(
                 started = true
                 audio.start({ bytes ->
                     if (!ending && !stopped) {
-                        val eventText = json("type" to "session.input_audio.append",
-                            "audio" to Base64.encodeToString(bytes, Base64.NO_WRAP)).toString()
+                        val eventText = LiveProtocol.microphoneFrame(Base64.encodeToString(bytes, Base64.NO_WRAP))
                         if (!webSocket.send(eventText)) dispatch { fail("麦克风连接已断开") }
                     }
                 }, { dispatch { fail("无法采集麦克风音频") } }, echoCancellation = true)
@@ -85,7 +84,7 @@ internal class LiveCoach(
                 lastCaptionEnd = event.getLong("end_ms")
                 val delta = event.getString("delta")
                 coachLine.append(delta)
-                session.caption(start, delta)
+                session.caption(start, lastCaptionEnd, delta)
                 show(VoiceState.SPEAKING, coachLine.takeLast(480).toString())
                 main.removeCallbacks(listenAgain)
                 main.postDelayed(listenAgain, 1400)
@@ -103,7 +102,9 @@ internal class LiveCoach(
             }
             "session.closed" -> {
                 if (ending && event.optString("reason") == "close_requested" && session.feedback.isNotBlank()) {
+                    if (finalized) return@dispatch
                     finalized = true
+                    main.removeCallbacks(reviewTimeout)
                     audio.drained({ dispatch { fail("点评播放中断") } }) {
                         dispatch {
                             val feedback = session.feedback

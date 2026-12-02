@@ -36,6 +36,11 @@ internal object LiveProtocol {
         }
     }.toString()
 
+    fun microphoneFrame(base64Pcm: String) = buildJsonObject {
+        put("type", "session.input_audio.append")
+        put("audio", base64Pcm)
+    }.toString()
+
     fun instruction(content: String, delegation: String? = null, eventId: String? = null) = buildJsonObject {
         put("type", "session.instructions.append")
         put("content", content)
@@ -109,17 +114,23 @@ internal class LivePractice(val round: Round) {
     private var lastAudioEnd = -1L
     private var untimedReviewAudio = false
     private var completedAt = -1L
-    val readyToClose get() = boundary?.let { completedAt > it && hasReviewAudio && feedback.isNotBlank() } == true
+    private var lastCaptionEnd = -1L
+    val readyToClose get() = boundary?.let { start ->
+        completedAt > start && completedAt >= lastCaptionEnd && feedback.isNotBlank() &&
+            (untimedReviewAudio || lastAudioEnd >= lastCaptionEnd)
+    } == true
     val feedback get() = boundary?.let { start -> output.filter { it.first >= start }.joinToString("") { it.second }.trim() }.orEmpty()
-    val hasReviewAudio get() = boundary?.let { untimedReviewAudio || lastAudioEnd > it } == true
 
     fun hear(text: String) {
         learner.append(text)
         if (text.isNotBlank()) revision++
     }
-    fun caption(start: Long, text: String) {
+    fun caption(start: Long, end: Long, text: String) {
         coach.append(text)
-        if (reviewing) output += start to text
+        if (reviewing) {
+            output += start to text
+            lastCaptionEnd = maxOf(lastCaptionEnd, end)
+        }
     }
     fun audio(end: Long?) {
         if (end != null) lastAudioEnd = maxOf(lastAudioEnd, end)
