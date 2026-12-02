@@ -16,11 +16,13 @@
 
 ## 语音接入
 
-在线教练通过 OpenAI Realtime API 收发 24 kHz 单声道 PCM。模型接收学习者的实际声音，点评时可示范语法、连读、弱读、爆破音和自然转述。真实口音和头显采音会影响纠错质量。[OpenAI 实时语音会话](https://developers.openai.com/api/docs/guides/realtime-conversations)
+**背诵使用 OpenAI Realtime。** 学员自然停顿后，应用会静默判断应该继续等、给一个小提示，还是开始点评。啾啾讲话时暂停上传麦克风，播放结束后恢复。背诵和转述都使用 24 kHz 单声道 PCM。[Realtime 语音活动检测](https://developers.openai.com/api/docs/guides/realtime-vad)
 
-在头显输入有 Realtime 访问权限的个人 API 凭据，并允许使用麦克风。凭据只存在本次进程内，可在「更换语音凭据」中清除。在线练习会向 OpenAI 发送当前课文、上一轮点评和本轮麦克风音频，费用计入对应 API 项目。本机自练的录音保存在应用私有目录。向多用户提供统一账户时，可以在服务端签发临时凭据。[Realtime 临时凭据](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create)
+**转述使用 GPT-Live。** 啾啾说话期间，麦克风持续上传学员原声，学员可以直接插话或改口。讲义分别显示双方字幕。遇到需要提示的停顿，应用将课文和双方转写交给 `gpt-5-mini` 核对内容。等待结果期间学员说了新内容，旧判断就会失效。啾啾优先关注事实和顺序，再根据学员原声选择一个发音、连读、弱读或爆破音细节作示范。听辨不清时，教练应请学员再说一次。[Live WebSocket 协议](https://developers.openai.com/api/reference/resources/live/primary-websocket) · [Live 委托机制](https://developers.openai.com/api/docs/guides/live-delegation)
 
-客户端使用服务端语音活动检测，自己控制教练何时开口。停顿后以独立的文本响应静默评估是否已经讲完、需要提示或应该等待。学习者继续说话会使旧判断失效。教练讲话期间暂停上传麦克风，等扬声器播放完毕再轮到学习者。[语音活动检测](https://developers.openai.com/api/docs/guides/realtime-vad)
+讲到结尾或选择「我说完了」可以进入点评。转述模式在收到会话结束确认且本机播完点评后保存本轮结果。连接中断后，可以从当前轮次重新开始。
+
+**个人开发版使用自带密钥。** 在头显上允许麦克风权限，输入自己的 API 项目密钥。转述需要同一项目可访问 `gpt-live-1.1` 和 Responses 的 `gpt-5-mini`；只用于 Realtime 的临时凭据适用于背诵。凭据只保留在进程内，可在「更换语音凭据」中清除。在线练习会发送课文、上一轮点评和麦克风音频。转述的内容核对请求还会发送双方转写，并设置 `store: false`。Live 按连接时长计费，内容核对另按模型用量计费，两者均计入个人项目。本机自练的录音保存在应用私有目录。若面向多用户发布，共用项目密钥应由自己的服务端保管。[OpenAI API 定价](https://developers.openai.com/api/docs/pricing) · [Live 连接与身份验证](https://developers.openai.com/api/reference/resources/live/primary-websocket)
 
 ## 构建和运行
 
@@ -37,6 +39,15 @@ pico-cli app launch com.allen0125.tootspeak.spatial --device "$DEVICE_ID"
 
 ## 验证
 
-单元测试读取原始课程包，检查五句时间轴、听写结果、讲解与转述线索。轮次测试覆盖自然停顿、过期提示、主动结束和递减提示。真机验收需要走完一轮背诵和转述，包括停顿后续说、故意改变关键事实、听完点评后进入下一轮，以及切到后台时停止录音。原生界面布局、麦克风回声和模型的纠错质量需要在目标运行环境中确认。
+单元测试覆盖原始课程包、背诵停顿与轮次、转述提示预算、双方字幕交错、自我纠正后的旧提示、内容核对响应解析，以及点评字幕和音频的结束条件。
+
+以下场景用于 PICO Space Pro 真机验收。
+
+| 场景 | 操作与观察 |
+| --- | --- |
+| 转述时改口 | 故意说错一个关键事实，在啾啾开口时说出正确版本。检查学员字幕是否收到了改口、点评是否采用了最终版本，并留意扬声器回声有没有混入学员字幕。 |
+| 背诵时停顿 | 在句中停两三秒再继续，之后另起一轮并故意长时间卡住。比较啾啾在正常换气和明显卡顿时的反应。 |
+| 原声反馈 | 分两轮说同一句话，一次自然连读，一次刻意逐词停顿。比较啾啾的反馈与实际录音；记录能听见的差异、漏判和误判。 |
+| 保存与中断 | 完整听完一轮点评，检查下一轮轮号和上轮反馈。再在点评中退出练习，检查轮号与保存内容，并确认切到后台后麦克风停止。 |
 
 课程格式、示例课和部分 Kotlin 代码来自 Toot Speak，沿用 MIT 许可。示例音频由原项目使用 CMU Flite 的 SLT 音色合成。[原版示例课说明](https://github.com/allen0125/toot-speak/tree/main/examples)
