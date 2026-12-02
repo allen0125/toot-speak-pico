@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import okhttp3.*
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +25,7 @@ internal class RealtimeCoach(
     private var socket: WebSocket? = null
     private var ready = false
     private var talking = false
+    private var receivedAudio = false
     private var transcript = StringBuilder()
     private var outstanding: Runnable? = null
 
@@ -42,13 +42,7 @@ internal class RealtimeCoach(
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) = dispatch {
-        val pcm = json("type" to "audio/pcm", "rate" to 24000)
-        val vad = json("type" to "server_vad", "create_response" to false,
-            "interrupt_response" to false, "silence_duration_ms" to 650)
-        send(json("type" to "session.update", "session" to json("type" to "realtime",
-            "instructions" to round.instructions, "output_modalities" to JSONArray().put("audio"),
-            "audio" to json("input" to json("format" to pcm, "turn_detection" to vad),
-                "output" to json("format" to pcm, "voice" to "marin")))))
+        send(RealtimeProtocol.session(round))
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) = dispatch {
@@ -72,8 +66,12 @@ internal class RealtimeCoach(
                 policy.committed()
                 if (policy.finishRequested) act("DONE") else scheduleAssessment()
             }
-            "response.output_audio.delta" -> audio.play(Base64.decode(event.getString("delta"), Base64.DEFAULT)) {
-                dispatch { fail("无法播放教练语音") }
+            "response.output_audio.delta" -> {
+                val bytes = Base64.decode(event.getString("delta"), Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    receivedAudio = true
+                    audio.play(bytes) { dispatch { fail("无法播放教练语音") } }
+                }
             }
             "response.output_audio_transcript.delta" -> {
                 transcript.append(event.optString("delta"))
@@ -88,10 +86,7 @@ internal class RealtimeCoach(
         val revision = policy.revision
         val check = Runnable {
             if (!closed && !talking && !policy.speaking && revision == policy.revision) {
-                send(json("type" to "response.create", "response" to json("conversation" to "none",
-                    "metadata" to json("kind" to "check", "revision" to revision.toString()),
-                    "output_modalities" to JSONArray().put("text"),
-                    "instructions" to (round.instructions + "\n" + round.classify(round.hintLimit - policy.hints)))))
+                send(RealtimeProtocol.assess(round, revision, policy.hints))
             }
         }
         outstanding?.let { main.removeCallbacks(it) }
@@ -120,12 +115,11 @@ internal class RealtimeCoach(
 
     private fun say(kind: String, instruction: String) {
         talking = true
+        receivedAudio = false
         audio.muted = true
         transcript = StringBuilder()
         show(VoiceState.THINKING, if (kind == "review") "正在回顾你的表达…" else "啾啾准备说话…")
-        send(json("type" to "response.create", "response" to json(
-            "metadata" to json("kind" to kind), "output_modalities" to JSONArray().put("audio"),
-            "instructions" to (round.instructions + "\n" + instruction))))
+        send(RealtimeProtocol.speak(round, kind, instruction))
     }
 
     private fun responseDone(response: JSONObject) {
@@ -140,7 +134,8 @@ internal class RealtimeCoach(
                 ?.optJSONObject(0)?.optString("text").orEmpty().trim().uppercase()
             act(text, meta.optInt("revision", -1))
         } else {
-            audio.drained {
+            if (!receivedAudio) { fail("本次回复缺少语音，请重试"); return }
+            audio.drained({ dispatch { fail("设备播放中断，请重试") } }) {
                 dispatch {
                     if (kind == "review") {
                         val feedback = transcript.toString()
@@ -157,8 +152,8 @@ internal class RealtimeCoach(
         }
     }
 
-    private fun send(event: JSONObject) {
-        if (socket?.send(event.toString()) != true) fail("语音连接已断开")
+    private fun send(event: String) {
+        if (socket?.send(event) != true) fail("语音连接已断开")
     }
     private fun dispatch(action: () -> Unit) {
         main.post { if (!closed) try { action() } catch (_: Exception) { fail("语音会话异常，请检查麦克风或重试") } }

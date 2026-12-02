@@ -4,6 +4,7 @@ import com.allen0125.tootspeak.importing.CoursePack
 import com.allen0125.tootspeak.model.DictationDiffEngine
 import java.io.File
 import java.nio.file.Files
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,6 +50,27 @@ class PracticeTest {
         assertEquals("rain", round(Drill.RETELL, 2).visibleCue(anchors))
         assertEquals("脱稿练习", round(Drill.RETELL, 3).visibleCue(anchors))
     }
+    @Test fun realtimeAudioAndSilentAssessmentsUseDifferentOutputChannels() {
+        val round = round(Drill.RETELL)
+        val session = Json.parseToJsonElement(RealtimeProtocol.session(round))
+            .jsonObject.getValue("session").jsonObject
+        val audio = session.getValue("audio").jsonObject
+        val input = audio.getValue("input").jsonObject
+        assertEquals(24000, input.getValue("format").jsonObject.getValue("rate").jsonPrimitive.int)
+        assertEquals(input.getValue("format"), audio.getValue("output").jsonObject.getValue("format"))
+        assertFalse(input.getValue("turn_detection").jsonObject.getValue("create_response").jsonPrimitive.boolean)
+        val assess = Json.parseToJsonElement(RealtimeProtocol.assess(round, 27, 1))
+            .jsonObject.getValue("response").jsonObject
+        assertEquals("none", assess.getValue("conversation").jsonPrimitive.content)
+        assertEquals("27", assess.getValue("metadata").jsonObject.getValue("revision").jsonPrimitive.content)
+        assertEquals("text", assess.getValue("output_modalities").jsonArray.single().jsonPrimitive.content)
+        val review = Json.parseToJsonElement(RealtimeProtocol.speak(round, "review", round.review()))
+            .jsonObject.getValue("response").jsonObject
+        assertEquals("audio", review.getValue("output_modalities").jsonArray.single().jsonPrimitive.content)
+        assertFalse(review.containsKey("conversation"))
+        assertTrue(review.getValue("instructions").jsonPrimitive.content.contains(round.passage))
+    }
+
     @Test fun originalCourseTraversesAllFiveStages() {
         val sample = listOf(File("src/main/assets/TootSpeak-Sample.tootpack"),
             File("app/src/main/assets/TootSpeak-Sample.tootpack")).first { it.exists() }

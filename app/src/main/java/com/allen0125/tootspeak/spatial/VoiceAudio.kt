@@ -51,20 +51,28 @@ internal class VoiceAudio {
     fun play(bytes: ByteArray, fail: () -> Unit) {
         speaker.execute {
             val track = output ?: return@execute
-            var offset = 0
-            while (running.get() && offset < bytes.size) {
-                val n = track.write(bytes, offset, bytes.size - offset)
-                if (n <= 0) { if (running.get()) fail(); return@execute }
-                offset += n
-                frames += n / 2
-            }
+            try {
+                var offset = 0
+                while (running.get() && offset < bytes.size) {
+                    val n = track.write(bytes, offset, bytes.size - offset)
+                    check(n > 0) { "Audio output stopped" }
+                    offset += n
+                    frames += n / 2
+                }
+            } catch (_: Exception) { if (running.get()) fail() }
         }
     }
-    fun drained(action: () -> Unit) {
+    fun drained(fail: () -> Unit, action: () -> Unit) {
         speaker.execute {
             val track = output ?: return@execute
-            while (running.get() && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+            while (running.get() && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames) {
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    fail()
+                    return@execute
+                }
                 Thread.sleep(15)
+            }
             if (running.get()) action()
         }
     }

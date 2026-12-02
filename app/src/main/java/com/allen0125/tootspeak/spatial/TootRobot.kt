@@ -1,6 +1,7 @@
 package com.allen0125.tootspeak.spatial
 
 import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.AccessibilityComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
@@ -39,6 +40,7 @@ internal class TootRobot : Entity() {
     private val head = Entity().also { addChild(it) }
     private val mouth: Entity
     init {
+        components[AccessibilityComponent::class.java] = AccessibilityComponent("啾啾，口语教练")
         components[InteractableComponent::class.java] = InteractableComponent()
         components[CollisionComponent::class.java] = CollisionComponent(
             collisionShape = listOf(ShapeResource.createSphere(radius = .125f)),
