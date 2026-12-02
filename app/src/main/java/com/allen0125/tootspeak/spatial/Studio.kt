@@ -9,7 +9,9 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import com.allen0125.tootspeak.model.LearningStage
-import com.pico.spatial.ui.foundation.dsl.*
+import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
+import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
+import com.pico.spatial.ui.foundation.dsl.launch
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
 import java.io.File
 import kotlinx.coroutines.*
@@ -18,7 +20,11 @@ class StudioApplication : Application() {
     internal val studio by lazy { Studio(this) }
     override fun onCreate() {
         super.onCreate()
-        launch { scope -> with(scope) { DefaultWindowContainer { StudioRoom(studio) } } }
+        launch(::mainRoom)
+    }
+
+    private fun mainRoom(scope: SpatialAppScope) = with(scope) {
+        DefaultWindowContainer { StudioRoom(studio) }
     }
 }
 
@@ -140,6 +146,7 @@ internal class Studio(private val app: Application) {
     fun listen(single: Boolean, own: Boolean = false) {
         if (playing) { playback.stop(); return }
         val file = if (own) recordingFile() else selected?.audio ?: return
+        notice = ""
         playback.play(file, if (single) sentence?.startTime ?: 0.0 else 0.0,
             if (single) sentence?.endTime else null)
         playing = notice.isEmpty()
@@ -156,6 +163,18 @@ internal class Studio(private val app: Application) {
                 prefs.edit().putString("feedback.$progressKey", feedback)
                     .putInt("round.$progressKey", roundNumber + 1).apply()
             }.also { it.connect(secret) }
+        }
+    }
+    fun tapRobot() {
+        if (busy || shelf || setup || recording || lesson == null) return
+        if (stage !in listOf(LearningStage.RECITATION, LearningStage.RETELLING)) {
+            move(LearningStage.RECITATION)
+            return
+        }
+        when {
+            voice == VoiceState.REVIEWED -> next()
+            active -> finish()
+            else -> startCoach()
         }
     }
     fun finish() = coach?.finish()

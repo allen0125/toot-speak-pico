@@ -1,5 +1,9 @@
 package com.allen0125.tootspeak.spatial
 
+import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
+import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -35,6 +39,11 @@ internal class TootRobot : Entity() {
     private val head = Entity().also { addChild(it) }
     private val mouth: Entity
     init {
+        components[InteractableComponent::class.java] = InteractableComponent()
+        components[CollisionComponent::class.java] = CollisionComponent(
+            collisionShape = listOf(ShapeResource.createSphere(radius = .125f)),
+            physicsMaterial = PhysicsMaterialResource(),
+        )
         part(this, mint, Vector3(0f, -.067f, 0f), Vector3(.064f, .067f, .05f))
         for (side in listOf(-1f, 1f)) {
             part(this, shell, Vector3(side * .07f, -.065f, 0f), Vector3(.021f, .034f, .023f))

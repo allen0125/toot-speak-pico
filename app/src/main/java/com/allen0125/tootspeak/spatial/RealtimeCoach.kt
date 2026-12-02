@@ -31,6 +31,10 @@ internal class RealtimeCoach(
 
     fun connect(secret: String) {
         show(VoiceState.CONNECTING, "正在连接语音教练…")
+        if (secret.trim().any { it.code !in 33..126 }) {
+            fail("凭据格式有误，请重新输入")
+            return
+        }
         val request = Request.Builder().url("wss://api.openai.com/v1/realtime?model=gpt-realtime")
             .header("Authorization", "Bearer ${secret.trim()}").build()
         socket = client.newWebSocket(request, this)

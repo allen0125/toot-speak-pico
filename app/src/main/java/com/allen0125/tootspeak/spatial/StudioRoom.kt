@@ -7,6 +7,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.allen0125.tootspeak.model.DictationDiffEngine
@@ -18,6 +22,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun StudioRoom(studio: Studio) {
+    val context = LocalContext.current
     var robot by remember { mutableStateOf<TootRobot?>(null) }
     DisposableEffect(studio) { onDispose { studio.stop() } }
     LaunchedEffect(robot, studio.voice) {
@@ -28,7 +33,12 @@ internal fun StudioRoom(studio: Studio) {
         }
     }
     PicoTheme {
-        SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, mounts ->
+        SpatialView(modifier = Modifier.fillMaxSize().pointerInput(robot) {
+            val target = robot ?: return@pointerInput
+            detectSpatialTapGesture(context = context, targetedToEntity = TargetEntity.hit(target)) {
+                studio.tapRobot()
+            }
+        }, initial = { content, mounts ->
             val model = TootRobot()
             model.place(-.26f, .025f, .085f)
             content.addEntity(model)
@@ -59,7 +69,7 @@ internal fun StudioRoom(studio: Studio) {
                 }
             }
         })
-        Toolbar {
+        Toolbar(cornerSize = 24.dp) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("课程") { studio.stop(); studio.setup = false; studio.shelf = true }
                 listOf("盲听", "听写", "精析", "背诵", "转述").forEachIndexed { i, label ->
