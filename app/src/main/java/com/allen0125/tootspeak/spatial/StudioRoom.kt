@@ -24,7 +24,6 @@ import kotlinx.coroutines.delay
 internal fun StudioRoom(studio: Studio) {
     val context = LocalContext.current
     var robot by remember { mutableStateOf<TootRobot?>(null) }
-    DisposableEffect(studio) { onDispose { studio.stop() } }
     LaunchedEffect(robot, studio.voice) {
         val model = robot ?: return@LaunchedEffect
         while (true) {
@@ -106,6 +105,7 @@ private fun LessonCard(s: Studio) {
                 s.secret = input.trim(); s.setup = false; s.startCoach()
             }
             Action("返回") { s.setup = false }
+            if (s.secret.isNotEmpty()) Action("清除本次凭据") { s.secret = ""; input = ""; s.setup = false }
             return@Column
         }
         if (s.shelf || s.lesson == null) {
@@ -178,6 +178,7 @@ private fun PracticeCard(s: Studio) {
         Action("和啾啾练习", !s.recording) { s.startCoach() }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action(if (s.recording) "保存录音" else "本机自练") { s.record() }
+            if (!s.recording) Action(if (s.playing) "停止播放" else "对照原音") { s.listen(false) }
             if (s.hasRecording && !s.recording) {
                 Action(if (s.playing) "停止" else "听我的录音") { s.listen(false, own = true) }
                 Action("下一轮") { s.next() }

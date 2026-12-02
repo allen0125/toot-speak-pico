@@ -1,63 +1,12 @@
 package com.allen0125.tootspeak.spatial
 
-import android.Manifest
 import android.app.Application
-import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.net.Uri
-import android.os.Bundle
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import com.allen0125.tootspeak.model.LearningStage
-import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
-import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
-import com.pico.spatial.ui.foundation.dsl.launch
-import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
 import java.io.File
 import kotlinx.coroutines.*
-
-class StudioApplication : Application() {
-    internal val studio by lazy { Studio(this) }
-    override fun onCreate() {
-        super.onCreate()
-        launch(::mainRoom)
-    }
-
-    private fun mainRoom(scope: SpatialAppScope) = with(scope) {
-        DefaultWindowContainer { StudioRoom(studio) }
-    }
-}
-
-class StudioActivity : SpatialLaunchActivity() {
-    private val studio get() = (application as StudioApplication).studio
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { studio.import(it) }
-    }
-    private val mic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        val action = onGranted
-        onGranted = null
-        if (ok) action?.invoke() else studio.notice = "麦克风权限已关闭，可在系统设置中为 Toot Speak 开启。"
-    }
-    private var onGranted: (() -> Unit)? = null
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        studio.pick = { picker.launch(arrayOf("*/*")) }
-        studio.withMic = { action ->
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
-            else {
-                onGranted = action
-                mic.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
-    override fun onStop() { studio.stop(); super.onStop() }
-    override fun onDestroy() {
-        studio.pick = null
-        studio.withMic = null
-        onGranted = null
-        super.onDestroy()
-    }
-}
 
 internal class Studio(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -154,9 +103,10 @@ internal class Studio(private val app: Application) {
     fun startCoach() {
         if (active || selected == null) return
         if (secret.isBlank()) { setup = true; return }
-        val request = round
         withMic?.invoke {
             stop()
+            roundNumber = prefs.getInt("round.$progressKey", roundNumber)
+            val request = round
             notice = ""
             coach = RealtimeCoach(request, { state, text -> voice = state; caption = text }) { feedback ->
                 prior = feedback
@@ -180,7 +130,7 @@ internal class Studio(private val app: Application) {
     fun finish() = coach?.finish()
     fun next() {
         stop()
-        roundNumber++
+        roundNumber = maxOf(roundNumber + 1, prefs.getInt("round.$progressKey", 1))
         prefs.edit().putInt("round.$progressKey", roundNumber).apply()
         hasRecording = recordingFile().exists()
         caption = ""
@@ -195,14 +145,15 @@ internal class Studio(private val app: Application) {
             val temp = File.createTempFile("take-", ".m4a", file.parentFile)
             take = temp
             try {
-                recorder = MediaRecorder(app).also {
-                    recorder = it
-                    it.setAudioSource(MediaRecorder.AudioSource.MIC)
-                    it.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    it.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    it.setOutputFile(temp)
-                    it.prepare()
-                    it.start()
+                val microphone = MediaRecorder(app)
+                recorder = microphone
+                microphone.apply {
+                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setOutputFile(temp)
+                    prepare()
+                    start()
                 }
                 recording = true
                 notice = ""
@@ -224,8 +175,9 @@ internal class Studio(private val app: Application) {
         finally { rec.release(); recorder = null; recording = false; take?.delete(); take = null }
     }
     fun stop() {
-        coach?.close(); coach = null
-        if (voice != VoiceState.REVIEWED) caption = ""
+        coach?.close()
+        coach = null
+        caption = ""
         voice = null
         playback.stop()
         endTake()
