@@ -17,7 +17,7 @@ internal class RealtimeCoach(
     private val round: Round,
     private val show: (VoiceState, String) -> Unit,
     private val completed: (String) -> Unit
-) : WebSocketListener() {
+) : WebSocketListener(), SpeechCoach {
     private val main = Handler(Looper.getMainLooper())
     private val policy = TurnPolicy(round)
     private val audio = VoiceAudio()
@@ -29,7 +29,7 @@ internal class RealtimeCoach(
     private var transcript = StringBuilder()
     private var outstanding: Runnable? = null
 
-    fun connect(secret: String) {
+    override fun connect(secret: String) {
         show(VoiceState.CONNECTING, "正在连接语音教练…")
         if (secret.trim().any { it.code !in 33..126 }) {
             fail("凭据格式有误，请重新输入")
@@ -94,7 +94,7 @@ internal class RealtimeCoach(
         main.postDelayed(check, round.pauseMs)
     }
 
-    fun finish() {
+    override fun finish() {
         if (!ready || closed || talking || policy.reviewing) return
         if (!policy.heard && !policy.speaking) {
             show(VoiceState.LISTENING, "还没有听到练习内容，请先开始说。")
@@ -167,7 +167,7 @@ internal class RealtimeCoach(
     }
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dispatch { fail("语音会话已关闭") }
     private fun fail(message: String) { close(); show(VoiceState.ERROR, message) }
-    fun close() {
+    override fun close() {
         if (closed) return
         closed = true
         main.removeCallbacksAndMessages(null)

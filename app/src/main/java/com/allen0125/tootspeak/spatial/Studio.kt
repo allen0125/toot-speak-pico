@@ -21,6 +21,7 @@ internal class Studio(private val app: Application) {
     var notice by mutableStateOf("")
     var voice by mutableStateOf<VoiceState?>(null)
     var caption by mutableStateOf("")
+    var learnerCaption by mutableStateOf("")
     var secret by mutableStateOf("")
     var setup by mutableStateOf(false)
     var prior by mutableStateOf("")
@@ -30,7 +31,7 @@ internal class Studio(private val app: Application) {
     var hasRecording by mutableStateOf(false)
     var pick: (() -> Unit)? = null
     var withMic: ((() -> Unit) -> Unit)? = null
-    private var coach: RealtimeCoach? = null
+    private var coach: SpeechCoach? = null
     private var recorder: MediaRecorder? = null
     private var take: File? = null
     private val playback = Playback { error -> playing = false; if (error != null) notice = error }
@@ -108,10 +109,15 @@ internal class Studio(private val app: Application) {
             roundNumber = prefs.getInt("round.$progressKey", roundNumber)
             val request = round
             notice = ""
-            coach = RealtimeCoach(request, { state, text -> voice = state; caption = text }) { feedback ->
+            val show: (VoiceState, String) -> Unit = { state, text -> voice = state; caption = text }
+            val complete: (String) -> Unit = { feedback ->
                 prior = feedback
                 prefs.edit().putString("feedback.$progressKey", feedback)
                     .putInt("round.$progressKey", roundNumber + 1).apply()
+            }
+            coach = when (request.drill) {
+                Drill.RECITE -> RealtimeCoach(request, show, complete)
+                Drill.RETELL -> LiveCoach(request, show, { learnerCaption = it }, complete)
             }.also { it.connect(secret) }
         }
     }
@@ -178,6 +184,7 @@ internal class Studio(private val app: Application) {
         coach?.close()
         coach = null
         caption = ""
+        learnerCaption = ""
         voice = null
         playback.stop()
         endTake()

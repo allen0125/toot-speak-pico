@@ -2,6 +2,7 @@ package com.allen0125.tootspeak.spatial
 
 import android.annotation.SuppressLint
 import android.media.*
+import android.media.audiofx.AcousticEchoCanceler
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -11,11 +12,12 @@ internal class VoiceAudio {
     private val speaker = Executors.newSingleThreadExecutor()
     private var output: AudioTrack? = null
     private var input: AudioRecord? = null
+    private var echo: AcousticEchoCanceler? = null
     private var capture: Thread? = null
     @Volatile var muted = false
 
     @SuppressLint("MissingPermission")
-    fun start(send: (ByteArray) -> Unit, fail: () -> Unit) {
+    fun start(send: (ByteArray) -> Unit, fail: () -> Unit, echoCancellation: Boolean = false) {
         val rate = 24000
         val format = AudioFormat.ENCODING_PCM_16BIT
         val inputSize = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, format)
@@ -32,6 +34,10 @@ internal class VoiceAudio {
             .setBufferSizeInBytes(maxOf(outputSize, 4800)).build()
         output = track
         check(mic.state == AudioRecord.STATE_INITIALIZED && track.state == AudioTrack.STATE_INITIALIZED)
+        if (echoCancellation && AcousticEchoCanceler.isAvailable()) {
+            echo = runCatching { AcousticEchoCanceler.create(mic.audioSessionId) }.getOrNull()
+            echo?.let { runCatching { it.enabled = true } }
+        }
         mic.startRecording()
         track.play()
         running.set(true)
@@ -81,6 +87,7 @@ internal class VoiceAudio {
         runCatching { input?.stop() }
         runCatching { output?.pause() }
         runCatching { output?.flush() }
+        echo?.release()
         val mic = input
         val reader = capture
         Thread { reader?.join(); mic?.release() }.start()

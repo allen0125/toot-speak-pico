@@ -97,10 +97,10 @@ private fun LessonCard(s: Studio) {
         if (s.busy) { Text("正在整理课程…"); return@Column }
         if (s.setup) {
             Text("连接啾啾", style = PicoTheme.typography.headlineMedium)
-            Text("在线练习时，麦克风语音、课文和上轮点评会发给 OpenAI。使用你自己的 Realtime API 凭据，费用计入该 API 项目。")
+            Text("在线练习时，麦克风语音、课文和上轮点评会发给 OpenAI。背诵使用 Realtime，转述使用 GPT-Live 并将转写交给内容核对模型。费用计入你自己的 API 项目。")
             var input by remember { mutableStateOf(s.secret) }
             TextField(value = input, onValueChange = { input = it }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), placeholder = { Text("API 密钥或临时凭据") })
+                visualTransformation = PasswordVisualTransformation(), placeholder = { Text(if (s.drill == Drill.RETELL) "支持 Live 和 Responses 的个人 API 密钥" else "Realtime API 凭据") })
             Action("连接并开始", input.isNotBlank()) {
                 s.secret = input.trim(); s.setup = false; s.startCoach()
             }
@@ -161,6 +161,7 @@ private fun LessonCard(s: Studio) {
 private fun PracticeCard(s: Studio) {
     Text("${s.drill.label} · 第 ${s.roundNumber} 轮", style = PicoTheme.typography.titleLarge)
     Text(s.round.visibleCue(s.lesson?.retellingAnchors.orEmpty()))
+    if (s.drill == Drill.RETELL && s.learnerCaption.isNotBlank()) Text("你 · " + s.learnerCaption)
     if (s.caption.isNotBlank()) Text(s.caption)
     if (s.prior.isNotBlank() && s.voice == null) {
         var expanded by remember { mutableStateOf(false) }
@@ -169,7 +170,7 @@ private fun PracticeCard(s: Studio) {
     }
     if (s.active) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("我说完了", s.voice == VoiceState.LISTENING) { s.finish() }
+            Action("我说完了", s.voice == VoiceState.LISTENING || (s.drill == Drill.RETELL && s.voice == VoiceState.SPEAKING)) { s.finish() }
             Action("结束会话") { s.stop() }
         }
     } else if (s.voice == VoiceState.REVIEWED) {
